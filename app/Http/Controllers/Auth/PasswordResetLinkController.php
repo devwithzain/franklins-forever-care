@@ -39,7 +39,7 @@ class PasswordResetLinkController extends Controller
         ]);
 
         // Generate 6-digit OTP
-        $otp = rand(100000, 999999);
+        $otp = random_int(100000, 999999);
 
         // Store OTP in database
         DB::table('otps')->updateOrInsert(
@@ -77,6 +77,7 @@ class PasswordResetLinkController extends Controller
         $request->validate([
             'email' => ['required', 'email', 'exists:users,email'],
             'otp' => ['required', 'array', 'size:6'],
+            'otp.*' => ['required', 'digits:1'],
         ]);
 
         $otpCode = implode('', $request->otp);
