@@ -15,13 +15,13 @@ Route::middleware('guest')->group(function () {
         ->name('password.request');
 
     Route::post('forgot-password', [PasswordResetLinkController::class, 'store'])
-        ->name('password.email');
+        ->middleware('throttle:5,1')->name('password.email');
 
     Route::get('verify-otp', [PasswordResetLinkController::class, 'verifyOtpView'])
         ->name('password.verify-otp-view');
 
     Route::post('verify-otp', [PasswordResetLinkController::class, 'verifyOtp'])
-        ->name('password.verify-otp');
+        ->middleware('throttle:5,1')->name('password.verify-otp');
 
     Route::get('reset-password/{token}', [NewPasswordController::class, 'create'])
         ->name('password.reset');
@@ -44,7 +44,7 @@ Route::get('verify-2fa', [AuthenticatedSessionController::class, 'twoFactorView'
     ->name('2fa.view');
 
 Route::post('verify-2fa', [AuthenticatedSessionController::class, 'verifyTwoFactor'])
-    ->name('2fa.verify');
+    ->middleware('throttle:5,1')->name('2fa.verify');
 
 Route::middleware('auth')->group(function () {
     Route::get('verify-email', EmailVerificationPromptController::class)
