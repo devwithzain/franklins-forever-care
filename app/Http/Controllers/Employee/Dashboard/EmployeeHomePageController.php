@@ -431,11 +431,17 @@ class EmployeeHomePageController extends Controller
             $validatedData = $request->validate([
                 'name' => 'nullable|string|max:255',
                 'email' => 'nullable|email|unique:users,email,' . $user->id,
-                'image' => 'nullable|image|mimes:jpeg,png,jpg,gif,svg',
+                'image' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048',
                 'current_password' => 'required_with:password|string|nullable',
                 'password' => ['nullable', 'confirmed', 'min:8'],
                 'two_factor_enabled' => 'nullable|boolean',
             ]);
+
+            if (($request->filled('email') && $request->email !== $user->email) || $request->boolean('two_factor_enabled') !== (bool) $user->two_factor_enabled || $request->filled('password')) {
+                if (!\Illuminate\Support\Facades\Hash::check((string) $request->input('current_password'), $user->password)) {
+                    return back()->withErrors(['current_password' => 'Current password is required for security changes.']);
+                }
+            }
 
             if ($request->has('name')) {
                 $user->name = $validatedData['name'];
@@ -443,9 +449,10 @@ class EmployeeHomePageController extends Controller
 
             if ($request->has('email') && $request->email !== $user->email) {
                 $user->email = $validatedData['email'];
+                $user->email_verified_at = null;
             }
 
-            $user->two_factor_enabled = $request->has('two_factor_enabled');
+            $user->two_factor_enabled = $request->boolean('two_factor_enabled');
 
             if ($request->hasFile('image')) {
                 $storage = \Illuminate\Support\Facades\Storage::disk('public');
@@ -467,7 +474,8 @@ class EmployeeHomePageController extends Controller
             $user->save();
             return redirect()->back()->with('success', 'Settings updated successfully!');
         } catch (\Exception $e) {
-            return redirect()->back()->with('error', 'An error occurred: ' . $e->getMessage());
+            report($e);
+            return redirect()->back()->with('error', 'Unable to update settings.');
         }
     }
 
