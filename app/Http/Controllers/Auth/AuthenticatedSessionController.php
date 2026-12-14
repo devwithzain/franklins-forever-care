@@ -36,17 +36,17 @@ class AuthenticatedSessionController extends Controller
         }
 
         if ($user->two_factor_enabled) {
-            $code = rand(100000, 999999);
+            $code = random_int(100000, 999999);
 
             $user->update([
                 'two_factor_code' => Hash::make($code),
                 'two_factor_expires_at' => now()->addMinutes(10),
             ]);
 
-            Mail::to($user->email)->send(new TwoFactorMail($code));
-
-            $request->session()->put('2fa_user_id', $user->id);
             Auth::logout();
+            $request->session()->regenerate();
+            Mail::to($user->email)->send(new TwoFactorMail($code));
+            $request->session()->put('2fa_user_id', $user->id);
 
             return redirect()->route('2fa.view');
         }
@@ -65,6 +65,7 @@ class AuthenticatedSessionController extends Controller
     {
         $request->validate([
             'otp' => ['required', 'array', 'size:6'],
+            'otp.*' => ['required', 'digits:1'],
         ]);
 
         $userId = $request->session()->get('2fa_user_id');
@@ -75,7 +76,7 @@ class AuthenticatedSessionController extends Controller
         $user = User::findOrFail($userId);
         $otpCode = implode('', $request->otp);
 
-        if (!Hash::check($otpCode, $user->two_factor_code) || now()->gt($user->two_factor_expires_at)) {
+        if (!$user->two_factor_enabled || !$user->two_factor_code || !$user->two_factor_expires_at || !Hash::check($otpCode, $user->two_factor_code) || now()->gt($user->two_factor_expires_at)) {
             return back()->withErrors(['otp' => 'Invalid or expired verification code.']);
         }
 
