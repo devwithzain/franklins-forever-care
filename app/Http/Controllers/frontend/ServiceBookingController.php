@@ -288,6 +288,9 @@ class ServiceBookingController extends Controller
     public function success(Request $request, $id)
     {
         $booking = ServiceBooking::where('user_id', Auth::id())->findOrFail($id);
+        if ($booking->payment_status !== 'paid') {
+            return redirect()->route('packages')->with('error', 'Payment has not been confirmed yet.');
+        }
         if (view()->exists('frontend.thankyou.index')) {
             return view('frontend.thankyou.index', compact('booking'));
         }
