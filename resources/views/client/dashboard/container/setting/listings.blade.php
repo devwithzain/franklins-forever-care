@@ -50,6 +50,7 @@
                                 </div>
                             </div>
                             <div class="relative inline-flex items-center">
+                                <input type="hidden" name="two_factor_enabled" value="0">
                                 <input type="checkbox" name="two_factor_enabled" value="1" {{ Auth::user()->two_factor_enabled ? 'checked' : '' }} class="sr-only peer">
                                 <div
                                     class="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#1a3cdc]">
@@ -58,6 +59,13 @@
                         </label>
                     </div>
                     <div class="pt-4">
+                        <div class="space-y-2">
+                            <label class="text-[13px] font-bold text-theme-text-main">Current password (required to change email or two-factor authentication)</label>
+                            <input name="current_password" type="password" autocomplete="current-password" class="w-full rounded-lg border border-gray-300 bg-transparent px-3 py-2 text-theme-text-main">
+                            @error('current_password')
+                                <span class="text-red-500 text-xs">{{ $message }}</span>
+                            @enderror
+                        </div>
                         <button type="submit"
                             class="px-6 py-2.5 bg-[#1a3cdc] text-white rounded-lg text-[13px] font-bold shadow-md hover:bg-[#1230b0] transition-all">Save
                             Changes</button>
