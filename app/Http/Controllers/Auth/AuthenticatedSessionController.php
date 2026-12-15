@@ -12,6 +12,8 @@ use App\Models\User;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use App\Mail\TwoFactorMail;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 
 class AuthenticatedSessionController extends Controller
 {
@@ -36,6 +38,9 @@ class AuthenticatedSessionController extends Controller
         }
 
         if ($user->two_factor_enabled) {
+            $request->session()->forget('2fa_user_id');
+            Auth::logout();
+            $request->session()->regenerate();
             $code = random_int(100000, 999999);
 
             $user->update([
@@ -43,9 +48,12 @@ class AuthenticatedSessionController extends Controller
                 'two_factor_expires_at' => now()->addMinutes(10),
             ]);
 
-            Auth::logout();
-            $request->session()->regenerate();
-            Mail::to($user->email)->send(new TwoFactorMail($code));
+            try {
+                Mail::to($user->email)->send(new TwoFactorMail($code));
+            } catch (\Exception $e) {
+                report($e);
+                return redirect()->route('login')->withErrors(['email' => 'Unable to send verification code. Please try again.']);
+            }
             $request->session()->put('2fa_user_id', $user->id);
 
             return redirect()->route('2fa.view');
@@ -73,18 +81,34 @@ class AuthenticatedSessionController extends Controller
             return redirect()->route('login');
         }
 
-        $user = User::findOrFail($userId);
-        $otpCode = implode('', $request->otp);
+        $key = '2fa-verify:'.$userId;
+        if (!RateLimiter::attempt($key, 5, fn () => true, 600)) {
+            return back()->withErrors(['otp' => 'Too many attempts. Please try again later.']);
+        }
 
-        if (!$user->two_factor_enabled || !$user->two_factor_code || !$user->two_factor_expires_at || !Hash::check($otpCode, $user->two_factor_code) || now()->gt($user->two_factor_expires_at)) {
+        $otpCode = implode('', $request->otp);
+        $user = DB::transaction(function () use ($userId, $otpCode) {
+            $user = User::whereKey($userId)->lockForUpdate()->first();
+            if (!$user || !$user->hasVerifiedEmail() || !$user->two_factor_enabled ||
+                !$user->two_factor_code || !$user->two_factor_expires_at ||
+                now()->gte($user->two_factor_expires_at) ||
+                !Hash::check($otpCode, $user->two_factor_code)) {
+                return null;
+            }
+
+            $user->update([
+                'two_factor_code' => null,
+                'two_factor_expires_at' => null,
+            ]);
+
+            return $user;
+        });
+
+        if (!$user) {
             return back()->withErrors(['otp' => 'Invalid or expired verification code.']);
         }
 
-        $user->update([
-            'two_factor_code' => null,
-            'two_factor_expires_at' => null,
-        ]);
-
+        RateLimiter::clear($key);
         Auth::login($user);
         $request->session()->forget('2fa_user_id');
         $request->session()->regenerate();
