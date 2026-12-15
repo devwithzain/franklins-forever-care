@@ -11,6 +11,8 @@ use Illuminate\Support\Facades\Mail;
 use App\Mail\ForgotPasswordOtpMail;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\RateLimiter;
 
 class PasswordResetLinkController extends Controller
 {
@@ -33,10 +35,17 @@ class PasswordResetLinkController extends Controller
         $request->merge(['email' => $email]);
 
         $request->validate([
-            'email' => ['required', 'email', 'exists:users,email'],
-        ], [
-            'email.exists' => 'No account found with this email address.',
+            'email' => ['required', 'email'],
         ]);
+
+        $key = 'reset-send:'.hash('sha256', $email);
+        if (!RateLimiter::attempt($key, 3, fn () => true, 600)) {
+            return back()->withErrors(['email' => 'Please try again later.']);
+        }
+        if (!DB::table('users')->where('email', $email)->exists()) {
+            return redirect()->route('password.verify-otp-view', ['email' => $email])
+                ->with('status', 'If the account exists, a code has been sent.');
+        }
 
         // Generate 6-digit OTP
         $otp = random_int(100000, 999999);
@@ -45,7 +54,7 @@ class PasswordResetLinkController extends Controller
         DB::table('otps')->updateOrInsert(
             ['email' => $email],
             [
-                'code' => $otp,
+                'code' => Hash::make((string) $otp),
                 'expires_at' => now()->addMinutes(10),
                 'created_at' => now(),
                 'updated_at' => now()
@@ -60,7 +69,7 @@ class PasswordResetLinkController extends Controller
         }
 
         return redirect()->route('password.verify-otp-view', ['email' => $email])
-            ->with('status', 'An OTP code has been sent to your email address.');
+            ->with('status', 'If the account exists, a code has been sent.');
     }
 
     public function verifyOtpView(Request $request): View
@@ -75,32 +84,41 @@ class PasswordResetLinkController extends Controller
         $request->merge(['email' => $email]);
 
         $request->validate([
-            'email' => ['required', 'email', 'exists:users,email'],
+            'email' => ['required', 'email'],
             'otp' => ['required', 'array', 'size:6'],
             'otp.*' => ['required', 'digits:1'],
         ]);
 
         $otpCode = implode('', $request->otp);
 
-        $record = DB::table('otps')
-            ->where('email', $email)
-            ->where('code', $otpCode)
-            ->where('expires_at', '>', now())
-            ->first();
+        $key = 'reset-verify:'.hash('sha256', $email);
+        if (!RateLimiter::attempt($key, 5, fn () => true, 600)) {
+            return back()->withErrors(['otp' => 'Too many attempts. Please try again later.']);
+        }
 
-        if (!$record) {
+        $token = DB::transaction(function () use ($email, $otpCode) {
+            $record = DB::table('otps')->where('email', $email)
+                ->where('expires_at', '>', now())->lockForUpdate()->first();
+
+            if (!$record || !Hash::check($otpCode, $record->code)) {
+                return null;
+            }
+
+            $token = Str::random(64);
+            DB::table('password_reset_tokens')->updateOrInsert(
+                ['email' => $email],
+                ['token' => Hash::make($token), 'created_at' => now()]
+            );
+            DB::table('otps')->where('email', $email)->delete();
+
+            return $token;
+        });
+
+        if (!$token) {
             return back()->withInput(['email' => $email])->withErrors(['otp' => 'Invalid or expired OTP code.']);
         }
 
-        // Generate a temporary token for the reset page
-        $token = Str::random(64);
-        DB::table('password_reset_tokens')->updateOrInsert(
-            ['email' => $email],
-            ['token' => \Hash::make($token), 'created_at' => now()]
-        );
-
-        // Delete OTP after verification
-        DB::table('otps')->where('email', $email)->delete();
+        RateLimiter::clear($key);
 
         return redirect()->route('password.reset', ['token' => $token, 'email' => $email]);
     }
