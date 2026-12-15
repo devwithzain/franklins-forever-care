@@ -56,3 +56,55 @@ it('consumes a valid two factor challenge once', function () {
     $this->assertAuthenticatedAs($user);
     expect($user->fresh()->two_factor_code)->toBeNull();
 });
+
+function securityBooking(User $owner, string $paymentStatus = 'unpaid'): \App\Models\ServiceBooking
+{
+    $serviceId = \Illuminate\Support\Facades\DB::table('services')->insertGetId([
+        'title' => 'Security test service',
+        'slug' => \Illuminate\Support\Str::uuid()->toString(),
+        'description' => 'Test service',
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    return \App\Models\ServiceBooking::create([
+        'service_id' => $serviceId, 'user_id' => $owner->id,
+        'plan_type' => 'basic', 'patient_name' => 'Test Patient',
+        'patient_age' => '65', 'relationship' => 'self',
+        'address' => 'Test address', 'city' => 'Test city',
+        'state' => 'Test state', 'zip_code' => '12345',
+        'payment_status' => $paymentStatus, 'amount' => 100,
+    ]);
+}
+
+it('denies cross-account booking return access', function () {
+    $booking = securityBooking(User::factory()->create(), 'paid');
+    $this->actingAs(User::factory()->create())
+        ->get(route('service.booking.success', $booking->id))->assertNotFound();
+    $this->get(route('service.booking.cancel', $booking->id))->assertNotFound();
+    expect($booking->fresh()->payment_status)->toBe('paid');
+});
+
+it('does not display success for unpaid bookings or mutate payment on cancellation return', function () {
+    $owner = User::factory()->create();
+    $booking = securityBooking($owner);
+    $this->actingAs($owner)->get(route('service.booking.success', $booking->id))
+        ->assertRedirect(route('packages'));
+    $this->get(route('service.booking.cancel', $booking->id))->assertRedirect(route('packages'));
+    expect($booking->fresh()->payment_status)->toBe('unpaid');
+});
+
+it('requires the current password to change profile email', function () {
+    $user = User::factory()->create(['role' => 'client']);
+    $this->actingAs($user)->put(route('client.container.setting.update', $user->id), [
+        'email' => 'changed@example.com',
+    ])->assertSessionHasErrors('current_password');
+    expect($user->fresh()->email)->toBe($user->email);
+});
+
+it('preserves two factor settings on unrelated profile updates', function () {
+    $user = User::factory()->create(['role' => 'client', 'two_factor_enabled' => true]);
+    $this->actingAs($user)->put(route('client.container.setting.update', $user->id), [
+        'name' => 'Updated Name',
+    ])->assertSessionHasNoErrors();
+    expect($user->fresh()->two_factor_enabled)->toBeTrue();
+});
