@@ -121,7 +121,6 @@ class ServiceBookingController extends Controller
                 'expand' => ['latest_invoice.payment_intent'],
                 'metadata' => [
                     'booking_id' => $booking->id,
-                    'patient_name' => $validated['patient_name'],
                 ],
             ]);
 
@@ -166,11 +165,13 @@ class ServiceBookingController extends Controller
             return response()->json(['error' => 'Payment status: ' . ($paymentIntent->status ?? 'unknown')], 400);
 
         } catch (\Stripe\Exception\CardException $e) {
+            report($e);
             DB::rollBack();
-            return response()->json(['error' => 'Card error: ' . $e->getMessage()], 400);
+            return response()->json(['error' => 'Your card could not be processed.'], 400);
         } catch (\Exception $e) {
+            report($e);
             DB::rollBack();
-            return response()->json(['error' => 'Payment error: ' . $e->getMessage()], 500);
+            return response()->json(['error' => 'Unable to process payment.'], 500);
         }
     }
 
@@ -226,7 +227,8 @@ class ServiceBookingController extends Controller
             ], 400);
 
         } catch (\Exception $e) {
-            return response()->json(['success' => false, 'error' => $e->getMessage()], 500);
+            report($e);
+            return response()->json(['success' => false, 'error' => 'Unable to confirm payment.'], 500);
         }
     }
 
@@ -248,7 +250,8 @@ class ServiceBookingController extends Controller
 
             return redirect()->away($session->url);
         } catch (\Exception $e) {
-            return back()->with('error', 'Could not access billing portal: ' . $e->getMessage());
+            report($e);
+            return back()->with('error', 'Could not access billing portal.');
         }
     }
 
@@ -277,13 +280,17 @@ class ServiceBookingController extends Controller
             return back()->with('success', 'Subscription cancelled. You will retain access until the end of your billing period.');
 
         } catch (\Exception $e) {
-            return back()->with('error', 'Could not cancel: ' . $e->getMessage());
+            report($e);
+            return back()->with('error', 'Could not cancel subscription.');
         }
     }
 
     public function success(Request $request, $id)
     {
-        $booking = ServiceBooking::findOrFail($id);
+        $booking = ServiceBooking::where('user_id', Auth::id())->findOrFail($id);
+        if ($booking->payment_status !== 'paid') {
+            return redirect()->route('packages')->with('error', 'Payment has not been confirmed yet.');
+        }
         if (view()->exists('frontend.thankyou.index')) {
             return view('frontend.thankyou.index', compact('booking'));
         }
@@ -292,8 +299,8 @@ class ServiceBookingController extends Controller
 
     public function cancel($id)
     {
-        $booking = ServiceBooking::findOrFail($id);
-        $booking->update(['payment_status' => 'cancelled']);
+        $booking = ServiceBooking::where('user_id', Auth::id())->findOrFail($id);
+        // A browser return URL must not mutate payment state. Stripe is authoritative.
 
         return redirect()->route('packages')
             ->with('error', 'Payment was cancelled. You can try again whenever you are ready.');

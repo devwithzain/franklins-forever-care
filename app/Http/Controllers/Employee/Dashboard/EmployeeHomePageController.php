@@ -422,53 +422,10 @@ class EmployeeHomePageController extends Controller
 
     public function updateSetting(\Illuminate\Http\Request $request, $id)
     {
-        try {
-            $user = \App\Models\User::findOrFail($id);
-            if ($user->id !== Auth::id()) {
-                abort(403);
-            }
+        $user = \App\Models\User::findOrFail($id);
+        abort_unless($user->id === Auth::id(), 403);
 
-            $validatedData = $request->validate([
-                'name' => 'nullable|string|max:255',
-                'email' => 'nullable|email|unique:users,email,' . $user->id,
-                'image' => 'nullable|image|mimes:jpeg,png,jpg,gif,svg',
-                'current_password' => 'required_with:password|string|nullable',
-                'password' => ['nullable', 'confirmed', 'min:8'],
-                'two_factor_enabled' => 'nullable|boolean',
-            ]);
-
-            if ($request->has('name')) {
-                $user->name = $validatedData['name'];
-            }
-
-            if ($request->has('email') && $request->email !== $user->email) {
-                $user->email = $validatedData['email'];
-            }
-
-            $user->two_factor_enabled = $request->has('two_factor_enabled');
-
-            if ($request->hasFile('image')) {
-                $storage = \Illuminate\Support\Facades\Storage::disk('public');
-                if ($user->image && $storage->exists($user->image)) {
-                    $storage->delete($user->image);
-                }
-                $imageName = 'profile/' . \Illuminate\Support\Str::random(32) . "." . $request->image->getClientOriginalExtension();
-                $storage->put($imageName, file_get_contents($request->image->getRealPath()));
-                $user->image = $imageName;
-            }
-
-            if (!empty($validatedData['password'])) {
-                if (!isset($validatedData['current_password']) || !\Illuminate\Support\Facades\Hash::check($validatedData['current_password'], $user->password)) {
-                    return back()->withErrors(['current_password' => 'Current password is incorrect']);
-                }
-                $user->password = \Illuminate\Support\Facades\Hash::make($validatedData['password']);
-            }
-
-            $user->save();
-            return redirect()->back()->with('success', 'Settings updated successfully!');
-        } catch (\Exception $e) {
-            return redirect()->back()->with('error', 'An error occurred: ' . $e->getMessage());
-        }
+        return app(\App\Services\ProfileSettingsService::class)->update($request, $user);
     }
 
     public function logoutSession($id)
